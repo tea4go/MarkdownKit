@@ -251,7 +251,9 @@ namespace Json5.Parsing
         void Pop()
         {
             this.stack.Pop();
-            this.currentContainer = this.stack.LastOrDefault();
+            // Stack<T> 的枚举顺序是栈顶→栈底，LastOrDefault 取到的是最外层容器，
+            // 三层嵌套（对象→数组→对象）弹出内层后会回到根容器，后续 token 全部错位。
+            this.currentContainer = this.stack.Count > 0 ? this.stack.Peek() : null;
             this.ResetState();
         }
 
