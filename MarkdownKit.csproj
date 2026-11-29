@@ -102,6 +102,11 @@
     <Compile Include="Svg\SvgRenderer.cs" />
     <Compile Include="SyntaxHighlighter.cs" />
     <Compile Include="WikiLink.cs" />
+    <!--
+      内置的 JSON5 读写库（tea4go/json5-dotnet，MIT，见 Json5.LICENSE.txt）。
+      以源码形式编进本程序集：MarkdownKit 自包含，引用它的 MdView / ToastFish 无需额外依赖。
+    -->
+    <Compile Include="Json5\**\*.cs" />
   </ItemGroup>
   <ItemGroup>
     <!-- Markdown 解析 -->

@@ -2,6 +2,8 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Text;
+using Json5;
+using Json5Api = Json5.Json5;
 
 namespace MarkdownKit.PlantUml
 {
@@ -159,7 +161,6 @@ namespace MarkdownKit.PlantUml
         {
             private readonly string[] _lines;
             private readonly TreeDiagram _diagram;
-            private int _pos;
 
             public JsonReader(string[] lines, TreeDiagram diagram)
             {
@@ -167,300 +168,125 @@ namespace MarkdownKit.PlantUml
                 _diagram = diagram;
             }
 
+            /// <summary>
+            /// 用内置 JSON5 库解析后直接铺成键值表。注释、字符串原引号不再保留，
+            /// 数字按原文拼写（如 0x10）展示；解析失败时按空表处理，不阻塞预览。
+            /// </summary>
             public void Run()
             {
-                // 拼接解析文本时顺带剥离注释：键上方紧邻的注释攒着挂到下一行内容上，
-                // 遇纯空行断开；行尾注释也算该行的说明。拼接后的文本不再含注释，
-                // 用每行的起始偏移把注释查回键所在行。
                 var sb = new StringBuilder();
-                var starts = new List<int>();
-                var notes = new List<string>();
-                var pending = new List<string>();
-                var block = new StringBuilder();
-                bool inBlock = false;
-                bool blockIsLeading = false;
-                int blockStartLine = -1;
-                int lineNo = -1;
-                bool inString = false;
-                char stringQuote = '"';
-                bool escape = false;
-
                 foreach (string raw in _lines)
                 {
-                    lineNo++;
-                    string line = raw;
-
-                    // 上一行末尾是反斜杠：字符串跨行延续，行尾的 \ 已吃掉换行；
-                    // 没有续行标记却仍未闭合的，宽松复位，避免吞掉后面的行
-                    if (inString)
-                    {
-                        if (escape)
-                            escape = false;
-                        else
-                            inString = false;
-                    }
-
-                    string trimmed = line.Trim();
-                    if (!inString
-                        && (trimmed.StartsWith("@start", StringComparison.OrdinalIgnoreCase)
-                            || trimmed.StartsWith("@end", StringComparison.OrdinalIgnoreCase)
-                            || trimmed.StartsWith("!", StringComparison.Ordinal)))
+                    string trimmed = raw.Trim();
+                    // PlantUML 指令行不属于数据
+                    if (trimmed.StartsWith("@start", StringComparison.OrdinalIgnoreCase)
+                        || trimmed.StartsWith("@end", StringComparison.OrdinalIgnoreCase)
+                        || trimmed.StartsWith("!", StringComparison.Ordinal))
                         continue;
-                    if (!inString && line.Length > 0 && line[0] == '\''
-                        && !LooksLikeSingleQuotedData(line))
+                    // PlantUML 注释：行首单引号且不像 JSON5 数据行
+                    if (raw.Length > 0 && raw[0] == '\'' && !LooksLikeSingleQuotedData(raw))
                         continue;
-
-                    var clean = new StringBuilder();
-                    string inline = null;
-                    bool hadComment = false;
-
-                    for (int i = 0; i < line.Length;)
-                    {
-                        char c = line[i];
-
-                        if (inBlock)
-                        {
-                            int end = line.IndexOf("*/", i, StringComparison.Ordinal);
-                            if (end < 0)
-                            {
-                                AppendBlockLine(block, line.Substring(i));
-                                i = line.Length;
-                                break;
-                            }
-                            AppendBlockLine(block, line.Substring(i, end - i));
-                            i = end + 2;
-                            inBlock = false;
-                            // 行首块注释（含跨行）作为说明；行内块注释只显示单行那种
-                            if (blockIsLeading)
-                                pending.Add(block.ToString().Trim());
-                            else if (lineNo == blockStartLine)
-                                inline = ConcatNote(inline, block.ToString().Trim());
-                            block.Clear();
-                            hadComment = true;
-                            continue;
-                        }
-
-                        if (inString)
-                        {
-                            clean.Append(c);
-                            if (escape)
-                                escape = false;
-                            else if (c == '\\')
-                                escape = true;
-                            else if (c == stringQuote)
-                                inString = false;
-                            i++;
-                            continue;
-                        }
-
-                        if (c == '"' || c == '\'')
-                        {
-                            inString = true;
-                            stringQuote = c;
-                            clean.Append(c);
-                            i++;
-                            continue;
-                        }
-
-                        if (c == '/' && i + 1 < line.Length && line[i + 1] == '/')
-                        {
-                            string comment = line.Substring(i + 2).Trim();
-                            if (clean.ToString().Trim().Length == 0)
-                                pending.Add(comment);
-                            else
-                                inline = ConcatNote(inline, comment);
-                            hadComment = true;
-                            i = line.Length;
-                            break;
-                        }
-
-                        if (c == '/' && i + 1 < line.Length && line[i + 1] == '*')
-                        {
-                            blockIsLeading = clean.ToString().Trim().Length == 0;
-                            blockStartLine = lineNo;
-                            block.Clear();
-                            inBlock = true;
-                            hadComment = true;
-                            i += 2;
-                            continue;
-                        }
-
-                        // 非标准的 # 注释：JSON 里字符串外出现、且前面是空白时才认
-                        if (c == '#' && (i == 0 || char.IsWhiteSpace(line[i - 1])))
-                        {
-                            string comment = line.Substring(i + 1).Trim();
-                            if (clean.ToString().Trim().Length == 0)
-                                pending.Add(comment);
-                            else
-                                inline = ConcatNote(inline, comment);
-                            hadComment = true;
-                            i = line.Length;
-                            break;
-                        }
-
-                        clean.Append(c);
-                        i++;
-                    }
-
-                    // 跨行块注释还没结束、本行又没有内容：整行都是注释
-                    if (inBlock && clean.ToString().Trim().Length == 0)
-                        continue;
-
-                    string text = clean.ToString().Trim();
-                    if (text.Length == 0)
-                    {
-                        // 纯空行才断开注释；整行只有注释不算空行
-                        if (!hadComment)
-                            pending.Clear();
-                        continue;
-                    }
-
-                    string note = pending.Count > 0 ? string.Join("\n", pending) : null;
-                    note = ConcatNote(note, inline);
-                    pending.Clear();
-
-                    starts.Add(sb.Length);
-                    notes.Add(note);
-                    sb.Append(text).Append('\n');
+                    sb.Append(StripHashComment(raw)).Append('\n');
                 }
 
-                _text = sb.ToString();
-                _lineStarts = starts.ToArray();
-                _lineNotes = notes.ToArray();
-                _pos = 0;
-                Skip();
                 TreeNode root;
-                if (_pos < _text.Length && _text[_pos] == '{')
-                    root = Table();
-                else if (_pos < _text.Length && _text[_pos] == '[')
-                    root = ArrayTable();
-                else
+                try
+                {
+                    Json5Value value = Json5Api.Parse(sb.ToString());
+                    root = value is Json5Object || value is Json5Array
+                        ? TableOf(value)
+                        : new TreeNode { IsTable = true };
+                }
+                catch
+                {
                     root = new TreeNode { IsTable = true };
+                }
 
                 _diagram.Roots.Add(root);
                 _diagram.Known = root.Rows.Count > 0 ? 1 : 0;
                 _diagram.Unknown = 0;
             }
 
-            /// <summary>每行内容在拼接文本里的起始偏移，以及该行的说明。</summary>
-            private int[] _lineStarts;
-            private string[] _lineNotes;
-
-            private static void AppendBlockLine(StringBuilder block, string part)
+            /// <summary>对象 / 数组铺成一张表；标量作为值填进当前行。</summary>
+            private static TreeNode TableOf(Json5Value value)
             {
-                string text = part.Trim();
-                if (text.Length == 0 && block.Length == 0)
-                    return;
-                if (block.Length > 0)
-                    block.Append('\n');
-                block.Append(text);
-            }
-
-            private static string ConcatNote(string above, string below)
-            {
-                if (string.IsNullOrEmpty(below))
-                    return string.IsNullOrEmpty(above) ? null : above;
-                return string.IsNullOrEmpty(above) ? below : above + "\n" + below;
-            }
-
-            /// <summary>按字符偏移二分查找所在行，返回该行的说明。</summary>
-            private string LookupNote(int offset)
-            {
-                int lo = 0;
-                int hi = _lineStarts.Length - 1;
-                int found = -1;
-                while (lo <= hi)
-                {
-                    int mid = (lo + hi) / 2;
-                    if (_lineStarts[mid] <= offset)
-                    {
-                        found = mid;
-                        lo = mid + 1;
-                    }
-                    else
-                    {
-                        hi = mid - 1;
-                    }
-                }
-                return found >= 0 ? _lineNotes[found] : null;
-            }
-
-            private string _text;
-
-            /// <summary>一个对象 = 一张表，表里每行是"键 | 值"；值又是对象就挂到 Nested。</summary>
-            private TreeNode Table()
-            {
-                _pos++;   // {
                 var table = new TreeNode { IsTable = true };
-                while (true)
+
+                Json5Object obj = value as Json5Object;
+                if (obj != null)
                 {
-                    Skip();
-                    if (_pos >= _text.Length || _text[_pos] == '}')
-                    {
-                        _pos++;
-                        break;
-                    }
-                    if (_text[_pos] == ',')
-                    {
-                        _pos++;
-                        continue;
-                    }
-                    int keyPos = _pos;
-                    string key = Key();
-                    Skip();
-                    if (_pos < _text.Length && _text[_pos] == ':')
-                        _pos++;
-                    table.Rows.Add(Row(key, LookupNote(keyPos)));
+                    foreach (KeyValuePair<string, Json5Value> pair in obj)
+                        table.Rows.Add(RowOf(pair.Key, pair.Value));
+                    return table;
                 }
+
+                int index = 0;
+                foreach (Json5Value item in (Json5Array)value)
+                    table.Rows.Add(RowOf((index++).ToString(CultureInfo.InvariantCulture), item));
                 return table;
             }
 
-            private TreeNode ArrayTable()
+            private static TreeNode RowOf(string key, Json5Value value)
             {
-                _pos++;   // [
-                var table = new TreeNode { IsTable = true };
-                int i = 0;
-                while (true)
+                if (value is Json5Object || value is Json5Array)
+                    return new TreeNode { Text = key, Value = "", Nested = TableOf(value) };
+                return new TreeNode { Text = key, Value = ScalarOf(value) };
+            }
+
+            /// <summary>标量按值输出；数字优先用解析时保留的原文拼写。</summary>
+            private static string ScalarOf(Json5Value value)
+            {
+                if (value == null)
+                    return "";
+
+                Json5Number number = value as Json5Number;
+                if (number != null)
+                    return number.Raw ?? ((double)number).ToString(CultureInfo.InvariantCulture);
+
+                Json5String text = value as Json5String;
+                if (text != null)
+                    return (string)text;
+
+                Json5Boolean boolean = value as Json5Boolean;
+                if (boolean != null)
+                    return ((bool)boolean) ? "true" : "false";
+
+                if (value is Json5Null)
+                    return "null";
+
+                return value.ToString();
+            }
+
+            /// <summary>去掉字符串外的 # 行内注释（非标准写法，沿用旧预览的容忍度）。</summary>
+            private static string StripHashComment(string line)
+            {
+                char quote = '\0';
+                bool escape = false;
+                for (int i = 0; i < line.Length; i++)
                 {
-                    Skip();
-                    if (_pos >= _text.Length || _text[_pos] == ']')
+                    char c = line[i];
+                    if (escape)
                     {
-                        _pos++;
-                        break;
-                    }
-                    if (_text[_pos] == ',')
-                    {
-                        _pos++;
+                        escape = false;
                         continue;
                     }
-                    int itemPos = _pos;
-                    table.Rows.Add(Row((i++).ToString(), LookupNote(itemPos)));
+                    if (quote != '\0')
+                    {
+                        if (c == '\\')
+                            escape = true;
+                        else if (c == quote)
+                            quote = '\0';
+                        continue;
+                    }
+                    if (c == '"' || c == '\'')
+                    {
+                        quote = c;
+                        continue;
+                    }
+                    if (c == '#' && (i == 0 || char.IsWhiteSpace(line[i - 1])))
+                        return line.Substring(0, i);
                 }
-                return table;
-            }
-
-            private TreeNode Row(string key, string note)
-            {
-                Skip();
-                if (_pos >= _text.Length)
-                    return new TreeNode { Text = key, Value = "", Note = note };
-                char c = _text[_pos];
-                if (c == '{')
-                    return new TreeNode { Text = key, Value = "", Note = note, Nested = Table() };
-                if (c == '[')
-                    return new TreeNode { Text = key, Value = "", Note = note, Nested = ArrayTable() };
-                return new TreeNode { Text = key, Value = Scalar(), Note = note };
-            }
-
-            private string Key()
-            {
-                Skip();
-                if (_pos < _text.Length && (_text[_pos] == '"' || _text[_pos] == '\''))
-                    return Scalar();
-                int start = _pos;
-                while (_pos < _text.Length && _text[_pos] != ':' && _text[_pos] != ',' && _text[_pos] != '}')
-                    _pos++;
-                return _text.Substring(start, _pos - start).Trim();
+                return line;
             }
 
             // 列首的单引号既可能是 PlantUML 注释，也可能是 JSON5 顶格的单引号键/值。
@@ -511,72 +337,6 @@ namespace MarkdownKit.PlantUml
                 return true;
             }
 
-            private string Scalar()
-            {
-                Skip();
-                if (_pos >= _text.Length)
-                    return "";
-                char quote = _text[_pos];
-                if (quote == '"' || quote == '\'')
-                {
-                    _pos++;
-                    var sb = new StringBuilder();
-                    while (_pos < _text.Length && _text[_pos] != quote && _text[_pos] != '\n')
-                    {
-                        if (_text[_pos] == '\\' && _pos + 1 < _text.Length)
-                        {
-                            _pos++;
-                            switch (_text[_pos])
-                            {
-                                case 'n': sb.Append('\n'); break;
-                                case 'r': sb.Append('\r'); break;
-                                case 't': sb.Append('\t'); break;
-                                case 'b': sb.Append('\b'); break;
-                                case 'f': sb.Append('\f'); break;
-                                case 'u': AppendUnicode(sb); break;
-                                case '\n': break;   // JSON5 行尾 \ 续行，换行不进入值
-                                // Parse 已把 CRLF 归一化为 LF，这里只是防御。
-                                case '\r':
-                                    if (_pos + 1 < _text.Length && _text[_pos + 1] == '\n')
-                                        _pos++;
-                                    break;
-                                default: sb.Append(_text[_pos]); break;
-                            }
-                        }
-                        else
-                        {
-                            sb.Append(_text[_pos]);
-                        }
-                        _pos++;
-                    }
-                    _pos++;
-                    return sb.ToString();
-                }
-                int start = _pos;
-                while (_pos < _text.Length && _text[_pos] != ',' && _text[_pos] != '}' && _text[_pos] != ']')
-                    _pos++;
-                return _text.Substring(start, _pos - start).Trim();
-            }
-
-            /// <summary>已停在 'u' 上，往后读 4 位十六进制。代理对分两个 \u 写，逐个追加即可。</summary>
-            private void AppendUnicode(StringBuilder sb)
-            {
-                if (_pos + 4 >= _text.Length)
-                    return;
-                int code;
-                if (int.TryParse(_text.Substring(_pos + 1, 4), NumberStyles.HexNumber,
-                        CultureInfo.InvariantCulture, out code))
-                {
-                    sb.Append((char)code);
-                    _pos += 4;
-                }
-            }
-
-            private void Skip()
-            {
-                while (_pos < _text.Length && char.IsWhiteSpace(_text[_pos]))
-                    _pos++;
-            }
         }
 
         // ── YAML ─────────────────────────────────────────────────
