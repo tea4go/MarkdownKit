@@ -2502,6 +2502,10 @@ namespace MarkdownKit
                 Background = MarkdownTheme.Markdown.InlineCodeBackground,
                 BorderBrush = MarkdownTheme.Markdown.InlineCodeBorder,
                 BorderThickness = new Thickness(border),
+                // 字体行高是小数（如 17.8），行内元素整体落在子像素上；1px 边框一旦
+                // 不在整像素边界，抗锯齿会把它摊成两条半透明线，顶边/底边看着像没画。
+                // 让边框对齐设备像素，四条边才都能实线显示。
+                SnapsToDevicePixels = true,
                 Padding = new Thickness(InlineCodePadding - border, 0, InlineCodePadding - border, 0),
                 Child = text,
                 // 边框占布局、上下各 1px：用负边距补回，块仍只占一个行高，不撑大行距
