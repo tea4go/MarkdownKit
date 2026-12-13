@@ -2506,10 +2506,10 @@ namespace MarkdownKit
                 // 不在整像素边界，抗锯齿会把它摊成两条半透明线，顶边/底边看着像没画。
                 // 让边框对齐设备像素，四条边才都能实线显示。
                 SnapsToDevicePixels = true,
+                // 上下不要加负外边距：盒子会向下溢出布局边界，位于预览末行的行内代码
+                // 底边会被贴合内容的视口裁掉，表现为部分行内代码缺下边框。
                 Padding = new Thickness(InlineCodePadding - border, 0, InlineCodePadding - border, 0),
-                Child = text,
-                // 边框占布局、上下各 1px：用负边距补回，块仍只占一个行高，不撑大行距
-                Margin = new Thickness(0, -border, 0, -border)
+                Child = text
             };
             // 圆角取块高的 25%，字号或行高变化时跟着重算
             box.SizeChanged += (sender, e) =>
