@@ -109,7 +109,7 @@ namespace MarkdownKit
                 CodeSection = Brush("#E3B341"),
                 CodeVariable = Brush("#56D4DD"),
                 InlineCodeBackground = Brush("#3F444C"),
-                InlineCodeText = Brush("#839496"),
+                InlineCodeText = Brush("#EEEEEE"),
                 InlineCodeBorder = Brush("#1A7778"),
                 SegmentFill = Brush("#33383F"),
                 TableText = Brush("#CCCCCC"),
