@@ -2514,7 +2514,8 @@ namespace MarkdownKit
             // 圆角取块高的 25%，字号或行高变化时跟着重算
             box.SizeChanged += (sender, e) =>
                 ((Border)sender).CornerRadius = new CornerRadius(e.NewSize.Height * 0.25);
-            return new InlineUIContainer(box) { BaselineAlignment = BaselineAlignment.Bottom };
+            // Tag 记下文本：它不在文本流里，宿主复制选区时靠这个把内容补回去
+            return new InlineUIContainer(box) { BaselineAlignment = BaselineAlignment.Bottom, Tag = content };
         }
 
         private static void AddInline(InlineCollection target, MdInline inline, double fontSize, FontWeight? inheritedWeight = null)
@@ -2531,7 +2532,7 @@ namespace MarkdownKit
             {
                 // 整块用一个 Border 包住文字：底色与文字一次绘制，上下沿不会错位；
                 // 代价是文字不参与 FlowDocument 选择（选择只覆盖 TextElement），
-                // 行内代码选不中也复制不了，纯文本里只留一个空格。
+                // 裸的 TextSelection 复制不到它，宿主得读容器 Tag 才能补回内容。
                 double codeSize = fontSize * 0.95;
                 // 行内代码包成 UIElement 后不再继承外层 Span 的字重，粗体上下文（如 **`code`**）要显式传进来
                 target.Add(InlineCodeBox(code.Content, codeSize, inheritedWeight));
@@ -2607,7 +2608,9 @@ namespace MarkdownKit
                     // 夹在文字里的图片：InlineUIContainer 拿不到栏宽，靠 MarkdownImage 自己按预览区宽度封顶
                     target.Add(new InlineUIContainer(MakeImage(link, uri, remote, local, fontSize))
                     {
-                        BaselineAlignment = BaselineAlignment.Bottom
+                        BaselineAlignment = BaselineAlignment.Bottom,
+                        // 复制选区带不上图片，退回 alt 文字
+                        Tag = InlineText(link)
                     });
                     return;
                 }
@@ -2638,7 +2641,9 @@ namespace MarkdownKit
                 // 基线为什么用 Baseline、降部怎么让位，见 FormulaElement 的说明
                 target.Add(new InlineUIContainer(formula)
                 {
-                    BaselineAlignment = BaselineAlignment.Baseline
+                    BaselineAlignment = BaselineAlignment.Baseline,
+                    // 公式是绘制的，复制时退回 LaTeX 源码
+                    Tag = latex
                 });
                 return;
             }
@@ -2651,7 +2656,8 @@ namespace MarkdownKit
             {
                 target.Add(new InlineUIContainer(TaskBox(task.Checked, fontSize))
                 {
-                    BaselineAlignment = BaselineAlignment.Center
+                    BaselineAlignment = BaselineAlignment.Center,
+                    Tag = task.Checked ? "[x] " : "[ ] "
                 });
                 target.Add(new Run(" "));
                 return;
@@ -2800,7 +2806,8 @@ namespace MarkdownKit
                 Cursor = Cursors.Hand,
                 RenderTransform = new TranslateTransform(0, -size * 0.45)
             };
-            return new InlineUIContainer(block) { BaselineAlignment = BaselineAlignment.Baseline };
+            // Tag 记下编号：上标不在文本流里，宿主复制选区时靠它补回数字
+            return new InlineUIContainer(block) { BaselineAlignment = BaselineAlignment.Baseline, Tag = text };
         }
 
         /// <summary>
