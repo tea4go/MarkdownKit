@@ -3146,7 +3146,9 @@ namespace MarkdownKit
             {
                 Stretch = Stretch.Uniform,
                 HorizontalAlignment = HorizontalAlignment.Left,
-                Source = local
+                Source = local,
+                // 复制选区带不上图片，记下原始地址，宿主还原成 ![alt](url)
+                Tag = link.Url
             };
             // `{width=50%}` / `<!--{phone_width=80% pad_width=30% pc_width=10%}-->` 这类标记
             // 在解析后被摘下挂在图片节点上，这里取来当宽度上限
