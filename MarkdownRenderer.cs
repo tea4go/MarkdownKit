@@ -354,7 +354,9 @@ namespace MarkdownKit
                 FontSize = fontSize * HeadingScale[level - 1],
                 FontWeight = FontWeights.Bold,
                 Foreground = MarkdownTheme.Markdown.Heading,
-                Margin = new Thickness(0, fontSize * (level <= 2 ? 0.9 : 0.6), 0, fontSize * 0.35)
+                Margin = new Thickness(0, fontSize * (level <= 2 ? 0.9 : 0.6), 0, fontSize * 0.35),
+                // 复制选区时靠它还原成 #{level}，否则只能从粗体猜，分不出标题
+                Tag = "h" + level
             };
             // H1/H2 底下压一条通栏横线：H1 粗、用标题色，H2 细、用浅灰，H3 往下不画
             if (level == 1)
@@ -2657,7 +2659,8 @@ namespace MarkdownKit
                 target.Add(new InlineUIContainer(TaskBox(task.Checked, fontSize))
                 {
                     BaselineAlignment = BaselineAlignment.Center,
-                    Tag = task.Checked ? "[x] " : "[ ] "
+                    // 尾随空格交给下一行的 Run(" ")：这里再带一个，复制时两段空格会叠加
+                    Tag = task.Checked ? "[x]" : "[ ]"
                 });
                 target.Add(new Run(" "));
                 return;
@@ -2860,6 +2863,8 @@ namespace MarkdownKit
                         item.Blocks.InsertBefore(item.Blocks.FirstBlock, first);
                 }
 
+                // 复制选区时靠它把条目首段还原成 [^n]: 定义行（冒号在渲染时已丢失）
+                first.Tag = "fn:" + number;
                 double indent = itemFont * 1.1;
                 first.Margin = new Thickness(indent, 0, 0, itemFont * 0.3);
                 first.TextIndent = -indent;
@@ -2931,6 +2936,8 @@ namespace MarkdownKit
             {
                 Foreground = MarkdownTheme.Markdown.Link,
                 TextDecorations = null,
+                // 复制时识别这是导航装饰而非正文，跳过不还原
+                Tag = "fn-back",
                 ToolTip = MarkdownResources.T("footnoteBack"),
                 // 回链只放一个箭头：左边已经有编号了，右边再带一个就是重复。
                 // 大小跟正文里的上标数字一致，但不上标——上下居中，落在行中腰上
