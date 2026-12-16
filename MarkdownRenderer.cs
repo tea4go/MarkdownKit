@@ -1089,7 +1089,11 @@ namespace MarkdownKit
                 Padding = new Thickness(5, codeSize * 0.5, codeSize * 0.5, codeSize * 0.5),
                 Margin = new Thickness(0, 0, 0, codeSize * 0.5),
                 Child = content
-            });
+            })
+            {
+                // 代码在 RichTextBox 里、不进文本流，复制选区时靠它还原成围栏源码
+                Tag = FencedMarkdown(code, FenceLanguage(source))
+            };
         }
 
         /// <summary>
@@ -1212,6 +1216,15 @@ namespace MarkdownKit
         {
             var fenced = source as FencedCodeBlock;
             return fenced == null ? null : fenced.Info;
+        }
+
+        /// <summary>把代码包回围栏；代码里自带反引号时用更长的围栏，免得把块截断。</summary>
+        private static string FencedMarkdown(string code, string language)
+        {
+            string fence = "```";
+            while (code.Contains(fence))
+                fence += "`";
+            return fence + (language ?? "") + "\n" + code + "\n" + fence;
         }
 
         /// <summary>
@@ -1798,7 +1811,164 @@ namespace MarkdownKit
                 group.Rows.Add(row);
             }
 
-            return TableCard(table, fontSize, natural, floor, totalNatural, totalFloor);
+            WpfBlock card = TableCard(table, fontSize, natural, floor, totalNatural, totalFloor);
+            // 表格文字在 RichTextBox 里、不进文本流，复制选区时靠它还原成管道表格源码
+            card.Tag = TableMarkdown(rows, columnCount, source);
+            return card;
+        }
+
+        /// <summary>把管道表格还原成 Markdown 源码，单元格里的行内标记一并还原。</summary>
+        private static string TableMarkdown(List<MdTableRow> rows, int columnCount, MdTable source)
+        {
+            var markdown = new StringBuilder();
+            for (int i = 0; i < rows.Count; i++)
+            {
+                markdown.Append(RowMarkdown(rows[i], columnCount)).Append('\n');
+                // 表头之后补分隔行：各列对齐按 ColumnDefinitions 还原
+                if (i == 0)
+                {
+                    markdown.Append('|');
+                    for (int c = 0; c < columnCount; c++)
+                        markdown.Append(AlignmentToken(source, c)).Append('|');
+                    markdown.Append('\n');
+                }
+            }
+            return markdown.ToString().TrimEnd('\n');
+        }
+
+        private static string RowMarkdown(MdTableRow row, int columnCount)
+        {
+            var cells = new string[columnCount];
+            int index = 0;
+            foreach (MdBlock block in row)
+            {
+                var cell = block as MdTableCell;
+                if (cell == null)
+                    continue;
+                if (index < columnCount)
+                    cells[index] = CellMarkdown(cell);
+                index++;
+            }
+            var markdown = new StringBuilder("|");
+            for (int i = 0; i < columnCount; i++)
+                markdown.Append(' ').Append(cells[i] ?? "").Append(" |");
+            return markdown.ToString();
+        }
+
+        private static string CellMarkdown(MdTableCell cell)
+        {
+            var text = new StringBuilder();
+            foreach (MdBlock block in cell)
+            {
+                var paragraph = block as ParagraphBlock;
+                if (paragraph == null)
+                    continue;
+                if (text.Length > 0)
+                    text.Append(' ');
+                AppendInlineMarkdown(paragraph.Inline, text);
+            }
+            // 单元格里的竖线要转义，否则会把管道表格劈成多列
+            return text.ToString().Trim().Replace("|", "\\|");
+        }
+
+        private static string AlignmentToken(MdTable source, int index)
+        {
+            var columns = source.ColumnDefinitions;
+            if (columns == null || index < 0 || index >= columns.Count || columns[index] == null
+                || !columns[index].Alignment.HasValue)
+                return "---";
+            switch (columns[index].Alignment.Value)
+            {
+                case Markdig.Extensions.Tables.TableColumnAlign.Center:
+                    return ":---:";
+                case Markdig.Extensions.Tables.TableColumnAlign.Right:
+                    return "---:";
+                case Markdig.Extensions.Tables.TableColumnAlign.Left:
+                    return ":---";
+                default:
+                    return "---";
+            }
+        }
+
+        /// <summary>把容器里的 Markdig 行内元素还原成 Markdown 源码。</summary>
+        private static void AppendInlineMarkdown(ContainerInline container, StringBuilder target)
+        {
+            if (container == null)
+                return;
+            for (MdInline inline = container.FirstChild; inline != null; inline = inline.NextSibling)
+            {
+                var literal = inline as LiteralInline;
+                if (literal != null)
+                {
+                    target.Append(literal.Content.ToString());
+                    continue;
+                }
+                var code = inline as CodeInline;
+                if (code != null)
+                {
+                    string fence = "`";
+                    while (code.Content.Contains(fence))
+                        fence += "`";
+                    target.Append(fence).Append(code.Content).Append(fence);
+                    continue;
+                }
+                var math = inline as MdMath;
+                if (math != null)
+                {
+                    target.Append('$').Append(math.Content.ToString()).Append('$');
+                    continue;
+                }
+                var wiki = inline as WikiLinkInline;
+                if (wiki != null)
+                {
+                    target.Append(wiki.Raw);
+                    continue;
+                }
+                var html = inline as HtmlInline;
+                if (html != null)
+                {
+                    target.Append(html.Tag);
+                    continue;
+                }
+                var entity = inline as HtmlEntityInline;
+                if (entity != null)
+                {
+                    target.Append(entity.Transcoded.ToString());
+                    continue;
+                }
+                var emphasis = inline as EmphasisInline;
+                if (emphasis != null)
+                {
+                    string marker = new string(emphasis.DelimiterChar, emphasis.DelimiterCount);
+                    target.Append(marker);
+                    AppendInlineMarkdown(emphasis, target);
+                    target.Append(marker);
+                    continue;
+                }
+                var link = inline as LinkInline;
+                if (link != null)
+                {
+                    target.Append(link.IsImage ? "![" : "[");
+                    AppendInlineMarkdown(link, target);
+                    target.Append("](").Append(link.Url ?? "").Append(')');
+                    continue;
+                }
+                var autolink = inline as AutolinkInline;
+                if (autolink != null)
+                {
+                    target.Append('<').Append(autolink.Url).Append('>');
+                    continue;
+                }
+                var lineBreak = inline as LineBreakInline;
+                if (lineBreak != null)
+                {
+                    target.Append(lineBreak.IsHard ? "  \n" : "\n");
+                    continue;
+                }
+                var nested = inline as ContainerInline;
+                if (nested != null)
+                    AppendInlineMarkdown(nested, target);
+            }
         }
 
         /// <summary>
