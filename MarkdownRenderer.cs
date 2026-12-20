@@ -2682,7 +2682,8 @@ namespace MarkdownKit
             box.SizeChanged += (sender, e) =>
                 ((Border)sender).CornerRadius = new CornerRadius(e.NewSize.Height * 0.25);
             // Tag 记下文本：它不在文本流里，宿主复制选区时靠这个把内容补回去
-            return new InlineUIContainer(box) { BaselineAlignment = BaselineAlignment.Bottom, Tag = content };
+            // BaselineAlignment.Center 与列表项目符号的 Center 对齐保持一致，避免整行只有行内代码时圆点偏下
+            return new InlineUIContainer(box) { BaselineAlignment = BaselineAlignment.Center, Tag = content };
         }
 
         private static void AddInline(InlineCollection target, MdInline inline, double fontSize, FontWeight? inheritedWeight = null)
