@@ -606,9 +606,6 @@ namespace MarkdownKit
             return list;
         }
 
-        /// <summary>项目符号固定用微软雅黑取字形：三个符号从同一个字体出，粗细、大小才配套。</summary>
-        private const string BulletFontName = "Microsoft YaHei";
-
         /// <summary>符号字号比正文小几号（DIP）。字形版的墨迹偏粗，跟正文同号就压过正文了。</summary>
         private const double BulletFontDelta = 2;
 
@@ -653,35 +650,33 @@ namespace MarkdownKit
         /// </summary>
         private static FrameworkElement BulletGlyph(int depth, double fontSize, double column)
         {
-            string glyph;
+            // 符号用图形画而不是字形：○ 的字形在字体里整体偏下，InlineUIContainer 按盒子居中后
+            // 看着比右边文字低一截；图形的墨迹就是盒子本身，垂直居中才是真居中
+            double size = Math.Round(BulletFontSize(fontSize) * 0.55);
+            Brush color = MarkdownTheme.Markdown.Text;
+            Shape shape;
             switch (depth % 3)
             {
                 case 1:
-                    glyph = "○";
+                    shape = new Ellipse { Stroke = color, StrokeThickness = 1.2 };
                     break;
                 case 2:
-                    glyph = "■";
+                    shape = new System.Windows.Shapes.Rectangle { Fill = color };
                     break;
                 default:
-                    glyph = "●";
+                    shape = new Ellipse { Fill = color };
                     break;
             }
-
-            var text = new TextBlock
-            {
-                Text = glyph,
-                // 字号比正文小两号，圆点/方块的墨迹才不会压过正文；字体写死在这里，
-                // 预览区换字体（等宽、宋体）也不影响三个符号的观感
-                FontFamily = new FontFamily(BulletFontName),
-                FontSize = BulletFontSize(fontSize),
-                Foreground = MarkdownTheme.Markdown.Text,
-                VerticalAlignment = VerticalAlignment.Center
-            };
+            shape.Width = size;
+            shape.Height = size;
+            shape.HorizontalAlignment = HorizontalAlignment.Left;
+            shape.VerticalAlignment = VerticalAlignment.Center;
+            shape.Margin = new Thickness(Math.Round(fontSize * 0.15), 0, 0, 0);
 
             // 格子高度压到一行正文那么高：字形盒子比行高还高一个边，不压的话
             // 带符号的行会比普通行高出 1–2px，整段列表的行距看着忽松忽紧
             var host = new Grid { Width = column, Height = fontSize };
-            host.Children.Add(text);
+            host.Children.Add(shape);
             return host;
         }
 
